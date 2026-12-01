@@ -84,7 +84,7 @@ Introduced by:
 
 ## Project status
 
-PyDependencyCheck is in beta (v1.5.0). Core features (scanning, provenance, health scoring, vulnerability checks, licensing, SBOM export, CI gating) are implemented. See [Project status](docs/status.md) for current gaps and [CHANGELOG.md](CHANGELOG.md) for recent changes.
+PyDependencyCheck is in beta (v1.5.1). Core features (scanning, provenance, health scoring, vulnerability checks, licensing, SBOM export, CI gating) are implemented. See [Project status](docs/status.md) for current gaps and [CHANGELOG.md](CHANGELOG.md) for recent changes.
 
 ### setup.py / setup.cfg support
 

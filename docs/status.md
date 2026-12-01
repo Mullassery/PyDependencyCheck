@@ -1,6 +1,6 @@
 # Project status
 
-**Version:** 1.5.0 · **Status:** beta · **Updated:** 2026-10-19
+**Version:** 1.5.1 · **Status:** beta · **Updated:** 2026-12-01
 
 This page is the current, user-facing status summary. For the long engineering
 snapshot and historical detail, see
@@ -29,7 +29,7 @@ and [`internal/AUDIT_FINDINGS.md`](internal/AUDIT_FINDINGS.md).
 | Exact-pin-only remediation | Version ranges are not rewritten | By design |
 | PEP 440 edge cases (`.postN`, `.devN`, local, 4+ parts) | May fall back to exact-string OSV matching | Open (tracked) |
 | No GitHub Action / SARIF | CI integration requires a manual step | Open |
-| Wheel coverage varies by release | Linux/Windows users may need to build from source | Open (verified for 1.5.0) |
+| Wheel coverage varies by release | Linux/Windows users may need to build from source | Open (1.5.1 ships a macOS arm64 wheel + sdist; no Linux/Windows wheels) |
 | CI tests Python 3.11 only | 3.8–3.10 declared but untested in CI | Open |
 | Wheel job uses `pytest ... \|\| true` | Wheel tests cannot fail the build | Open |
 | PyPI Trusted Publisher registration | Publish job may still require manual upload | Pending human step |

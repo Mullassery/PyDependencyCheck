@@ -310,23 +310,19 @@ installed (153/153 passing in that configuration):
     gap is in exactly the two commands (`why`/`trace`) the README leads
     with as flagship use cases, so closing it means real integration tests
     against real git repos, not just unit tests with mocks.
-- **`crates/pydep-parser/src/setup.rs:7` and `:14`** — `parse_setup_py`/
-  `parse_setup_cfg` are literal `// TODO` stubs returning `Ok(Vec::new())`
-  with the file content read and discarded (`let _content = ...`). Already
-  disclosed in README/this file's "Not built" section above; flagging here
-  again with exact line numbers for whoever picks this up. **Warrants a
-  dedicated session** — needs a real `setup.py` AST-ish parser (regex over
-  `install_requires=[...]` at minimum) and `setup.cfg` INI parsing, plus
-  test fixtures covering both.
-- **`python/pydependencycheck/scanner.py:335`** — matching Python-side TODO
-  for the same setup.py gap; the two should be fixed together.
-- **The automated PyPI publish CI job (`.github/workflows/wheels.yml`,
-  job `publish`) is still broken** — confirmed still true on this pass
-  (no `PYPI_API_TOKEN` secret referenced, no `permissions: id-token:
-  write` block for OIDC). Every release including the current v1.4.0 was
-  uploaded manually via `twine`. **Warrants a dedicated session** — needs
-  a maintainer decision (token vs. Trusted Publisher) plus a real tagged
-  release to prove the fix, not just a config change.
+- **RESOLVED — `crates/pydep-parser/src/setup.rs` and the Python scanner's
+  setup handling.** The former `// TODO` stubs (`parse_setup_py`/
+  `parse_setup_cfg` returning `Ok(Vec::new())`) were replaced in v1.5.0/1.5.1
+  with real static `install_requires`/`extras_require` parsing and regression
+  fixtures in `tests/test_setup_parsing.py`. No TODO stubs remain; this
+  historical entry is kept only to explain older audit notes that still flag
+  it. Dynamic metadata is intentionally not executed and warns explicitly.
+- **PARTIALLY RESOLVED — automated PyPI publish CI.** `.github/workflows/wheels.yml`
+  now has a `publish` job with `permissions: id-token: write` using Trusted
+  Publishing (OIDC), so the old "no token / no OIDC block" finding is stale.
+  What remains is external: the Trusted Publisher entry must be registered on
+  the PyPI project and a tagged release run end-to-end to prove it. Until then,
+  manual `twine` upload is still the fallback.
 - **Minor, not worth a dedicated session:** `Cargo.lock` was un-ignored
   and committed this pass (see above) but has never been committed before,
   so there's no history yet of it catching a dependency drift — this is a

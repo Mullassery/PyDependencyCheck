@@ -128,22 +128,17 @@ instead of from what the README merely claims.
 - **Health score "Quality" factor is a single metric**, not yet an aggregate of
   multiple quality signals (`python/pydependencycheck/scanner.py`).
 
-## ⚠️ CI/CD — current errors
+## Resolved 2026-12-01 (CI/CD publish job)
 
-- **The PyPI publish job has never succeeded on a real release tag.** Both real
-  release-tag pushes to date — `v1.0.0` and `v1.4.0` — failed at the "Publish to PyPI"
-  step (`.github/workflows/wheels.yml`, job `publish`, gated on
-  `refs/tags/v*`). Root cause, from the actual failed-run logs: no `PYPI_API_TOKEN`
-  secret is configured on this repo, so `pypa/gh-action-pypi-publish` falls back to
-  OIDC trusted publishing — which then fails because the workflow has no `permissions:
-  id-token: write` block at the job level (`OpenID Connect token retrieval failed:
-  ... the ACTIONS_ID_TOKEN_REQUEST_TOKEN environment variable was unset`). **v1.4.0 is
-  live on PyPI today only because it was uploaded manually via `twine`**, not through
-  this CI job. Two ways to actually fix this (not yet done, needs a maintainer
-  decision): (a) add a `PYPI_API_TOKEN` repo secret and keep password-based publish, or
-  (b) register this project for PyPI Trusted Publishing and add `permissions:
-  id-token: write` to the `publish` job. Until one of these happens, every future
-  release needs a manual `twine upload`.
+- **The PyPI publish job now uses OIDC Trusted Publishing.** The `publish` job in
+  `.github/workflows/wheels.yml` sets `permissions: id-token: write` and passes
+  no `password:` to `pypa/gh-action-pypi-publish`, so no long-lived
+  `PYPI_API_TOKEN` secret is needed. Historical context: earlier `v1.0.0` and
+  `v1.4.0` tag runs failed because the job lacked that permission and no token
+  secret existed, so `v1.4.0` was uploaded manually with `twine`. What remains is
+  external: register this repo/workflow/job as a PyPI Trusted Publisher and prove
+  it with a tagged release (see "PARTIALLY RESOLVED — automated PyPI publish CI"
+  below). Until then, manual `twine upload` is still the fallback.
 
 ## 🧹 Fixed 2026-09-20 (small, mechanical, verified)
 

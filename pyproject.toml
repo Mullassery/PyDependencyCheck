@@ -69,9 +69,9 @@ sbom = [
 pydependencycheck = "pydependencycheck.cli:main"
 
 [project.urls]
-Repository = "https://github.com/Mullassery/pydependencycheck"
-Issues = "https://github.com/Mullassery/pydependencycheck/issues"
-Documentation = "https://github.com/Mullassery/pydependencycheck/blob/main/README.md"
+Repository = "https://github.com/Mullassery/PyDependencyCheck"
+Issues = "https://github.com/Mullassery/PyDependencyCheck/issues"
+Documentation = "https://github.com/Mullassery/PyDependencyCheck/blob/main/README.md"
 
 [tool.maturin]
 manifest-path = "crates/pydep-py/Cargo.toml"

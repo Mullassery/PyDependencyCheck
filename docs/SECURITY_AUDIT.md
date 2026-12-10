@@ -1,7 +1,7 @@
 # Security Vulnerability Audit - PyDependencyCheck
 
 **Audit Date:** 2026-10-27
-**Repository:** /Users/georgimullassery/Desktop/Projects/PyDependencyCheck
+**Repository:** https://github.com/Mullassery/PyDependencyCheck
 **Total Findings:** 199
 
 ## Summary

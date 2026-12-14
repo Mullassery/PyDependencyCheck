@@ -16,6 +16,11 @@ in the current release.
 ## [1.6.0] - 2026-12-14
 
 ### Added
+- `pydependencycheck family [--json] [--inbox DIR] [--no-probe]`: which tools of the Data Pipeline
+  Reliability & Quality family are installed (versions, what each covers, and any found on
+  `PATH` that cannot run), which pipeline phases none of them covers, and each tool's newest
+  report in the findings inbox. Every PAIF report carries the same view under
+  `provenance.family` (`PAIF_FAMILY=0` leaves it out).
 - `pydependencycheck check` writes unused packages, licence risk, stale packages and low health
   as PAIF on `pypi.package:<name>`, linked to the files and Airflow DAGs that import each one.
   Steps that could not run are findings (`DEPCHECK.SCAN.FAILED`, `SOURCE.UNPARSED`,

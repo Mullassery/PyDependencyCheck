@@ -171,6 +171,29 @@ pydependencycheck gate --min-health 50
 | `drift` | Detect drift since a baseline |
 | `history` | Show dependency history and trends |
 
+### Which files and DAGs use each package (`scan --format json`)
+
+`pydependencycheck scan --format json` (format `pypi-dependencies` version 1.1) says,
+for each dependency, which source files import it and which Airflow DAGs those files
+define, and names the project:
+
+```json
+{
+  "format": "pypi-dependencies",
+  "version": "1.1",
+  "project": {"name": "depproj", "path": "/work/depproj", "unparsed_files": ["dags/bad.py"]},
+  "dependencies": [
+    {"name": "pyyaml", "used_by": {"files": ["dags/orders.py"], "dags": ["orders_daily"]}}
+  ]
+}
+```
+
+Import names are mapped to distributions through installed metadata and a table of
+known renames (`yaml` is PyYAML, `bs4` is beautifulsoup4). `unparsed_files` lists source
+files that could not be parsed, so their imports are missing from `used_by`. PyBlastRadius
+reads this file (`pyblastradius scan pydependencycheck://scan=deps.json`), so a broken or
+vulnerable package reaches the DAGs that use it.
+
 Full flags: [Command reference](docs/commands.md).
 
 ### Findings for the rest of the pipeline (PAIF)
@@ -224,6 +247,29 @@ Current verified gaps: [Project status](docs/status.md). Historical detail: [`do
 - [Contributing](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md)
 - [Honest status / roadmap](docs/internal/ROADMAP_HONEST.md)
+
+## Which family tools are here: `pydependencycheck family`
+
+PyDependencyCheck is one of the 16 tools of the Data Pipeline Reliability & Quality family, which hand
+findings to each other as PAIF 1.0 files ([who owns what](https://github.com/Mullassery/PyTaskWireCheck/blob/main/docs/family/ownership.md)).
+`pydependencycheck family` shows, from what is on this machine:
+
+- which of the other tools are installed (in this Python environment, or on `PATH`), their
+  versions and what each one covers; a tool found on `PATH` that cannot run is reported as
+  broken, with the reason;
+- which pipeline phases none of the installed tools covers, and which tool would;
+- each tool's newest report in the findings inbox (`PAIF_OUTPUT_DIR`, or `--inbox DIR`):
+  when it ran, which command, and how many findings of each severity.
+
+```bash
+pydependencycheck family              # readable report
+pydependencycheck family --json       # family-report/1 JSON
+pydependencycheck family --no-probe   # do not run '<tool> --version' on the tools found
+```
+
+It exits 0, or 2 when `--inbox` names a directory that does not exist. Every PAIF report PyDependencyCheck writes carries the
+same view, without running anything, under `provenance.family`; `PAIF_FAMILY=0` leaves it
+out.
 
 ## License
 

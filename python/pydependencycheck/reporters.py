@@ -40,7 +40,7 @@ class JsonReporter(Reporter):
     ) -> str:
         """Generate JSON report (SBOM-compatible).
 
-        ``project`` (``{"name", "path", "unparsed"}``) is added when given;
+        ``project`` (``{"name", "path", "unparsed_files"}``) is added when given;
         dependencies may carry ``used_by`` (files and Airflow DAG ids that
         import them), which other tools use to build dependency graphs.
         """

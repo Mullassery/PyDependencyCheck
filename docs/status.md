@@ -1,6 +1,6 @@
 # Project status
 
-**Version:** 1.5.1 · **Status:** beta · **Updated:** 2026-12-01
+**Version:** 1.6.0 · **Status:** beta · **Updated:** 2026-12-14
 
 This page is the current, user-facing status summary. For the long engineering
 snapshot and historical detail, see

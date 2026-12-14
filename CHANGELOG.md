@@ -13,7 +13,15 @@ in the current release.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-14
+
 ### Added
+- `pydependencycheck check` writes unused packages, licence risk, stale packages and low health
+  as PAIF on `pypi.package:<name>`, linked to the files and Airflow DAGs that import each one.
+  Steps that could not run are findings (`DEPCHECK.SCAN.FAILED`, `SOURCE.UNPARSED`,
+  `COVERAGE.OFFLINE`). Part of the Data Pipeline Reliability & Quality family: findings are written as PAIF 1.0, the family's shared format, and with `PAIF_OUTPUT_DIR` set a copy goes to the family's inbox, where PyTaskWireCheck merges them.
+- `scan --format json` (format 1.1) adds the project and, per dependency, `used_by`: the files
+  that import it and the Airflow DAGs defined in them.
 - Added health-score and PyPI-staleness tests (`tests/test_health.py`).
 
 - Added Rich dashboard rendering tests (`tests/test_dashboard.py`).
@@ -23,6 +31,17 @@ in the current release.
 
 - `tests/test_vulnerabilities.py` covers the pure-Python OSV fallback
   client (parsing, cache, scoring, offline degradation).
+
+### Deprecated
+- `export` and `vex` print a notice naming PyDeepMesh, which owns vulnerability matching and
+  SBOMs in the family. They keep working.
+
+### Fixed
+- A release with no PyPI publishing method configured (no `PYPI_API_TOKEN` secret, no trusted
+  publisher) now fails, saying what is missing. Before, it passed green with nothing on PyPI.
+- Unused-package detection compared PyPI names with import names, so PyYAML, beautifulsoup4,
+  scikit-learn and others were reported unused. Names now go through installed metadata and a
+  table of known renames.
 
 ## [1.5.1] - 2026-10-23
 

@@ -94,11 +94,9 @@ def scan(path: str, output: Optional[str], format: str, save_snapshot: bool):
             },
         )
     elif format == "html":
-        reporter = HtmlReporter()
-        output_data = reporter.generate(result.dependencies)
+        output_data = HtmlReporter().generate(result.dependencies)
     elif format == "markdown":
-        reporter = MarkdownReporter()
-        output_data = reporter.generate(result.dependencies)
+        output_data = MarkdownReporter().generate(result.dependencies)
     else:
         # Table format (default)
         output_data = _format_table_report(result)
@@ -821,9 +819,7 @@ def check(path, fmt, output, offline, project_license, min_health, used_by, fail
 
 @cli.command("family")
 @click.option("--json", "as_json", is_flag=True, help="Print the report as JSON.")
-@click.option(
-    "--inbox", metavar="DIR", help="Findings inbox to read (default: PAIF_OUTPUT_DIR)."
-)
+@click.option("--inbox", metavar="DIR", help="Findings inbox to read (default: PAIF_OUTPUT_DIR).")
 @click.option(
     "--no-probe",
     is_flag=True,

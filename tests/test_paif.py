@@ -123,3 +123,18 @@ def test_sbom_and_vex_point_to_pydeepmesh(project, tmp_path):
     result = CliRunner().invoke(cli, ["export", "--path", str(project), "--output", str(tmp_path / "s.json")])
     assert result.exit_code == 0
     assert "pydeepmesh sbom" in result.stderr
+
+
+def test_scan_json_says_who_imports_each_package(project, tmp_path):
+    out = tmp_path / "scan.json"
+    result = CliRunner().invoke(cli, ["scan", "--path", str(project), "--format", "json", "--output", str(out)])
+    assert result.exit_code == 0, result.output
+    doc = json.loads(out.read_text())
+    assert doc["project"]["name"] == project.name
+    used = {d["name"].lower(): d["used_by"] for d in doc["dependencies"]}
+    assert used["requests"] == {
+        "files": [str(Path("dags/billing.py")), str(Path("dags/orders.py"))],
+        "dags": ["billing", "orders_daily"],
+    }
+    assert used["pyyaml"]["dags"] == ["orders_daily"]  # imported as yaml
+    assert used["unusedpkg"] == {"files": [], "dags": []}

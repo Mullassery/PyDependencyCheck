@@ -4,7 +4,7 @@ import html
 import json
 from abc import ABC, abstractmethod
 from datetime import datetime
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 
 def escape(value: Any) -> str:
@@ -33,13 +33,27 @@ class Reporter(ABC):
 class JsonReporter(Reporter):
     """JSON report generator"""
 
-    def generate(self, dependencies: List[Dict[str, Any]]) -> str:
-        """Generate JSON report (SBOM-compatible)"""
+    def generate(
+        self,
+        dependencies: List[Dict[str, Any]],
+        project: Optional[Dict[str, Any]] = None,
+    ) -> str:
+        """Generate JSON report (SBOM-compatible).
+
+        ``project`` (``{"name", "path", "unparsed"}``) is added when given;
+        dependencies may carry ``used_by`` (files and Airflow DAG ids that
+        import them), which other tools use to build dependency graphs.
+        """
+        doc: Dict[str, Any] = {
+                "format": "pypi-dependencies",
+                "version": "1.1",
+                "timestamp": datetime.now().isoformat(),
+        }
+        if project:
+            doc["project"] = project
         return json.dumps(
             {
-                "format": "pypi-dependencies",
-                "version": "1.0",
-                "timestamp": datetime.now().isoformat(),
+                **doc,
                 "dependencies": dependencies,
                 "summary": {
                     "total": len(dependencies),

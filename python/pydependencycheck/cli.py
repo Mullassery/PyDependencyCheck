@@ -68,8 +68,30 @@ def scan(path: str, output: Optional[str], format: str, save_snapshot: bool):
 
     # Generate report
     if format == "json":
-        reporter = JsonReporter()
-        output_data = reporter.generate(result.dependencies)
+        from .imports import FileUsage
+        from .paif_report import project_name
+
+        # Who imports each package: files and the Airflow DAGs defined in
+        # them, so a dependency graph can say what a bad package reaches.
+        usage = FileUsage(path)
+        dependencies = [
+            {
+                **dep,
+                "used_by": {
+                    "files": usage.files_using(dep["name"]),
+                    "dags": usage.dags_using(dep["name"]),
+                },
+            }
+            for dep in result.dependencies
+        ]
+        output_data = JsonReporter().generate(
+            dependencies,
+            project={
+                "name": project_name(path),
+                "path": str(Path(path).resolve()),
+                "unparsed_files": sorted(usage.unparsed),
+            },
+        )
     elif format == "html":
         reporter = HtmlReporter()
         output_data = reporter.generate(result.dependencies)

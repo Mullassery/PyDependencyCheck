@@ -45,9 +45,9 @@ class JsonReporter(Reporter):
         import them), which other tools use to build dependency graphs.
         """
         doc: Dict[str, Any] = {
-                "format": "pypi-dependencies",
-                "version": "1.1",
-                "timestamp": datetime.now().isoformat(),
+            "format": "pypi-dependencies",
+            "version": "1.1",
+            "timestamp": datetime.now().isoformat(),
         }
         if project:
             doc["project"] = project

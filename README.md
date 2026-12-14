@@ -97,6 +97,11 @@ project as dependency-free.
 
 ## CycloneDX VEX export
 
+> Deprecated: vulnerability matching and SBOMs belong to
+> [PyDeepMesh](https://github.com/Mullassery/PyDeepMesh) (`pydeepmesh audit`,
+> `pydeepmesh sbom`) for every ecosystem, Python included. `vex` and `export`
+> keep working and print this notice on stderr.
+
 Export OSV findings as a CycloneDX 1.6 VEX document:
 
 ```bash
@@ -158,14 +163,36 @@ pydependencycheck gate --min-health 50
 | `health` | Compute aggregate health score |
 | `licenses` | License classification and compatibility |
 | `remediate` | Suggest/apply fixes for vulnerable exact pins |
-| `export` | Export SBOM in CycloneDX/SPDX (optionally signed) |
-| `vex` | Export OSV findings as CycloneDX VEX |
+| `check` | Hand findings to the rest of the pipeline as PAIF (see below) |
+| `export` | Export SBOM in CycloneDX/SPDX (optionally signed); deprecated, use `pydeepmesh sbom` |
+| `vex` | Export OSV findings as CycloneDX VEX; deprecated, use `pydeepmesh audit` |
 | `gate` | CI gate with exit code and annotations |
 | `snapshot` | Save a dependency baseline |
 | `drift` | Detect drift since a baseline |
 | `history` | Show dependency history and trends |
 
 Full flags: [Command reference](docs/commands.md).
+
+### Findings for the rest of the pipeline (PAIF)
+
+`pydependencycheck check` writes a [PAIF 1.0](https://github.com/Mullassery/PyTaskWireCheck/blob/main/schemas/paif-1.0.schema.json)
+document, the finding format the Data Pipeline Reliability & Quality family
+shares, so PyTaskWireCheck can merge it with every other tool's findings.
+
+```bash
+pydependencycheck check --path . --output deps.paif.json --project-license MIT
+```
+
+* Findings: unused packages (`DEPCHECK.UNUSED`), licence risk
+  (`DEPCHECK.LICENSE.*`), stale packages (`DEPCHECK.STALE`), low health
+  (`DEPCHECK.HEALTH.LOW`), and anything the scan could not cover
+  (`DEPCHECK.SOURCE.UNPARSED`, `DEPCHECK.SCAN.FAILED`,
+  `DEPCHECK.COVERAGE.OFFLINE`). Vulnerabilities come from PyDeepMesh.
+* Each package (`pypi.package:<name>`, the same id PyDeepMesh uses) is linked
+  downstream to the files that import it and to the Airflow DAGs those files
+  define, so PyBlastRadius can show which pipelines a library problem reaches.
+  `--used-by airflow.dag:orders_daily` adds links it cannot find itself.
+* Exit codes: 0 ok, 1 a finding at `--fail-on` (default `high`), 2 bad input.
 
 ## Known issues and deferred work
 

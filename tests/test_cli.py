@@ -85,7 +85,7 @@ class TestExportCommand:
         result = runner.invoke(cli, ["export", "--path", str(project), "--format", "cyclonedx"])
 
         assert result.exit_code == 0, result.output
-        sbom = json.loads(result.output)
+        sbom = json.loads(result.stdout)  # the deprecation notice is on stderr
         assert sbom["bomFormat"] == "CycloneDX"
         names = {c["name"] for c in sbom["components"]}
         assert "requests" in names
@@ -94,7 +94,7 @@ class TestExportCommand:
         result = runner.invoke(cli, ["export", "--path", str(project), "--format", "spdx"])
 
         assert result.exit_code == 0, result.output
-        sbom = json.loads(result.output)
+        sbom = json.loads(result.stdout)
         assert sbom["spdxVersion"] == "SPDX-2.3"
 
     def test_export_to_file(self, runner, project, tmp_path):

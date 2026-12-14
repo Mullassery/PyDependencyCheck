@@ -22,6 +22,15 @@ from .telemetry import TelemetryConfig, TelemetryManager
 console = Console()
 
 
+def _deprecated(owner_cmd: str) -> None:
+    """Point users at the family's owner of this capability (on stderr, so piped output stays clean)."""
+    click.echo(
+        f"Deprecated: PyDeepMesh owns vulnerability matching and SBOMs for every ecosystem, "
+        f"Python included. Use `{owner_cmd}`. This command keeps working for now.",
+        err=True,
+    )
+
+
 @click.group()
 @click.version_option()
 def cli():
@@ -400,7 +409,10 @@ def export(path: str, sbom_format: str, output: Optional[str], sign: bool, key_p
     by most supply-chain-security policies (e.g. US EO 14028). Every SBOM
     also carries a SHA-256 integrity hash; pass --sign with an RSA private
     key to additionally attach a cryptographic signature.
+
+    Deprecated: use `pydeepmesh sbom` (all ecosystems).
     """
+    _deprecated("pydeepmesh sbom PATH --format cyclonedx")
     scanner = DependencyScanner(path)
     with console.status("[bold]Scanning project...[/bold]"):
         result = scanner.scan()
@@ -608,8 +620,7 @@ def remediate(path: str, apply_: bool, pr: bool, branch: Optional[str], base_bra
 
             title = "fix: bump vulnerable dependencies to their patched versions"
             body = "\n".join(
-                f"- `{fix.name}`: `{fix.current_version}` -> `{fix.fix_version}` "
-                f"({', '.join(fix.vulnerability_ids)})"
+                f"- `{fix.name}`: `{fix.current_version}` -> `{fix.fix_version}` ({', '.join(fix.vulnerability_ids)})"
                 for fix in plan.fixes
             )
             pr_url = runner.create_pull_request(branch_name, resolved_base, title, body)
@@ -634,7 +645,7 @@ def _format_table_report(result: ScanResult) -> str:
     """Format scan result as a table"""
     lines = [
         "Dependency Scan Report",
-        f"{'='*60}",
+        f"{'=' * 60}",
         f"Total dependencies: {len(result.dependencies)}",
         f"  Direct: {result.direct_count}",
         f"  Transitive: {result.transitive_count}",
@@ -666,7 +677,11 @@ def _format_table_report(result: ScanResult) -> str:
     default="under_investigation",
 )
 def vex(path: str, output: str, state: str):
-    """Export OSV findings as a CycloneDX VEX document."""
+    """Export OSV findings as a CycloneDX VEX document.
+
+    Deprecated: vulnerability matching belongs to `pydeepmesh audit`.
+    """
+    _deprecated("pydeepmesh audit PATH")
     from pathlib import Path as _Path
 
     from .vex import write_vex
@@ -682,6 +697,103 @@ def vex(path: str, output: str, state: str):
         state=state,
     )
     console.print(f"[green]✓[/green] VEX written to [bold]{output}[/bold]")
+
+
+@cli.command()
+@click.option("--path", "-p", type=click.Path(exists=True, file_okay=False), default=".", help="Project path")
+@click.option(
+    "--format",
+    "-f",
+    "fmt",
+    type=click.Choice(["paif"]),
+    default="paif",
+    show_default=True,
+    help="Output format. PAIF 1.0 is the Data Pipeline Reliability & Quality family's finding format.",
+)
+@click.option("--output", "-o", type=click.Path(), default=None, help="Write the document here (default: stdout)")
+@click.option("--offline", is_flag=True, help="Skip PyPI (licences, staleness) and OSV; check unused packages only")
+@click.option("--project-license", default=None, help="Your project's licence (e.g. MIT) for the compatibility check")
+@click.option(
+    "--min-health",
+    type=click.IntRange(0, 100),
+    default=50,
+    show_default=True,
+    help="Report DEPCHECK.HEALTH.LOW under this score",
+)
+@click.option(
+    "--used-by",
+    "used_by",
+    multiple=True,
+    metavar="ID",
+    help="A pipeline resource that runs this project, e.g. airflow.dag:orders_daily (repeatable). "
+    "Airflow DAGs defined in the project are found automatically.",
+)
+@click.option(
+    "--fail-on",
+    type=click.Choice(["critical", "high", "medium", "low", "info", "never"]),
+    default="high",
+    show_default=True,
+    help="Exit 1 when a finding is at least this severe",
+)
+def check(path, fmt, output, offline, project_license, min_health, used_by, fail_on):
+    """Hand this project's dependency findings to the rest of the pipeline (PAIF).
+
+    Unused packages, licence risk, stale packages and the health score, each
+    linked to the files and Airflow DAGs that import the package. Vulnerabilities
+    come from PyDeepMesh (`pydeepmesh audit`), not from here. Exit codes: 0 ok,
+    1 a finding at --fail-on or worse, 2 bad input.
+    """
+    import re as _re
+
+    from . import _paif, paif_report
+    from .health import STALE_THRESHOLD_DAYS
+    from .imports import FileUsage
+
+    for rid in used_by:
+        if not _re.match(r"^[a-z][a-z0-9_.\-]*:.+$", rid):
+            click.echo(
+                f"error: --used-by {rid!r} is not a PAIF resource id; use <type>:<name>, e.g. airflow.dag:orders_daily",
+                err=True,
+            )
+            sys.exit(2)
+    scanner = DependencyScanner(path)
+    files = [str(f) for f in scanner.find_dependency_files()]
+    if not files:
+        click.echo(
+            f"error: no requirements.txt, pyproject.toml, setup.py or setup.cfg found under {path}; "
+            "pass --path to the project root.",
+            err=True,
+        )
+        sys.exit(2)
+    doc = paif_report.new_document(["pydependencycheck", *sys.argv[1:]], path, files)
+    with _paif.otel_span("pydependencycheck.check", doc):
+        result, score, _vulns, dead_names = _compute_health(path, offline)
+        usage = FileUsage(path)
+        builder = paif_report.Builder(doc, path, usage, used_by)
+        scanner.scan()
+        builder.unused(result.dependencies, scanner.find_dead_dependencies())
+        builder.scan_errors(scanner.errors)
+        builder.unparsed()
+        if offline:
+            builder.offline()
+        else:
+            stale = PackageStalenessChecker().find_stale_packages(result.dependencies)
+            builder.stale(result.dependencies, stale, STALE_THRESHOLD_DAYS)
+            analyzer = LicenseAnalyzer()
+            report = analyzer.analyze_project_licenses(result.dependencies)
+            conflicts: List[str] = []
+            if project_license:
+                all_licenses = [lic for pkg in report["packages"] for lic in pkg["licenses"]]
+                _ok, conflicts = analyzer.check_compatibility(project_license, all_licenses)
+            builder.licenses(result.dependencies, report, conflicts, project_license)
+        builder.health(score, min_health, offline)
+        doc.count("python.project:" + paif_report.project_name(path), len(result.dependencies), "input")
+    try:
+        doc.write(output)
+    except OSError as exc:
+        click.echo(f"error: {exc}", err=True)
+        sys.exit(2)
+    sys.exit(paif_report.exit_code(doc, fail_on))
 
 
 def main():

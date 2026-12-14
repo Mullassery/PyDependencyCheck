@@ -110,6 +110,9 @@ class DependencyScanner:
         self.project_path = Path(project_path).resolve()
         self.found_files: List[Path] = []
         self.parsed_deps: List[Dict[str, Any]] = []
+        # Analysis steps that failed or were skipped, in words, so callers can
+        # report them instead of mistaking "no result" for "nothing found".
+        self.errors: List[str] = []
 
     def _is_ignored(self, path: Path) -> bool:
         """Check whether a path falls inside an ignored directory."""
@@ -560,6 +563,7 @@ class DependencyScanner:
         the project, with a confidence level (High/Medium/Low)."""
         if not HAS_RUST_BACKEND:
             logger.warning("Rust backend not available, skipping dead-dependency scan")
+            self.errors.append("unused-package scan skipped: the native extension is not available")
             return []
 
         installed = [dep["name"] for dep in self.parsed_deps]
@@ -570,9 +574,21 @@ class DependencyScanner:
             dead = _pydependencycheck.ast.find_dead_packages(str(self.project_path), installed)
         except Exception as e:
             logger.error(f"Dead-dependency scan failed: {e}")
+            self.errors.append(f"unused-package scan failed: {e}")
             return []
 
-        return [{"name": name, "confidence": confidence} for name, confidence in dead]
+        # The native scan compares distribution names with import names, so a
+        # distribution imported under another name (PyYAML as `yaml`,
+        # beautifulsoup4 as `bs4`) looked unused. Drop those.
+        from .imports import FileUsage, normalize
+
+        usage = FileUsage(str(self.project_path))
+        by_normalized = {normalize(dep["name"]): dep["name"] for dep in self.parsed_deps}
+        return [
+            {"name": name, "confidence": confidence}
+            for name, confidence in dead
+            if not (confidence == "High" and usage.is_imported(by_normalized.get(normalize(name), name)))
+        ]
 
     def check_vulnerabilities(self) -> List[Dict[str, Any]]:
         """Check parsed dependencies against the OSV.dev vulnerability database.

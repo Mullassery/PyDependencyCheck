@@ -1,10 +1,19 @@
 # PyDependencyCheck
 
-[![CI](../PyDependencyCheck/actions/workflows/ci.yml/badge.svg)](../PyDependencyCheck/actions/workflows/ci.yml)
-[![PyPI](https://img.shields.io/pypi/v/pydependencycheck.svg)](https://pypi.org/project/pydependencycheck/)
-[![Python](https://img.shields.io/pypi/pyversions/pydependencycheck.svg)](https://pypi.org/project/pydependencycheck/)
-[![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](./LICENSE)
+<!-- badges:start -->
+[![PyPI Version](https://img.shields.io/pypi/v/pydependencycheck?logo=pypi&logoColor=white)](https://pypi.org/project/pydependencycheck/)
+[![PyPI Downloads](https://img.shields.io/pypi/dm/pydependencycheck?label=downloads%2Fmonth&logo=pypi&logoColor=white)](https://pypistats.org/packages/pydependencycheck)
+[![Python Versions](https://img.shields.io/pypi/pyversions/pydependencycheck?logo=python&logoColor=white)](https://pypi.org/project/pydependencycheck/)
+[![License](https://img.shields.io/github/license/Mullassery/PyDependencyCheck)](https://github.com/Mullassery/PyDependencyCheck/blob/main/LICENSE)
+
+[![CI](https://github.com/Mullassery/PyDependencyCheck/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Mullassery/PyDependencyCheck/actions/workflows/ci.yml)
 [![Rust](https://img.shields.io/badge/rust-stable-orange.svg)](https://www.rust-lang.org/)
+
+[![GitHub Stars](https://img.shields.io/github/stars/Mullassery/PyDependencyCheck?style=social)](https://github.com/Mullassery/PyDependencyCheck/stargazers)
+[![GitHub Forks](https://img.shields.io/github/forks/Mullassery/PyDependencyCheck?style=social)](https://github.com/Mullassery/PyDependencyCheck/forks)
+[![Last Commit](https://img.shields.io/github/last-commit/Mullassery/PyDependencyCheck)](https://github.com/Mullassery/PyDependencyCheck/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/Mullassery/PyDependencyCheck)](https://github.com/Mullassery/PyDependencyCheck/issues)
+<!-- badges:end -->
 
 Dependency intelligence and supply-chain security for Python projects. Scan dependencies, track provenance, detect unused packages, check licenses, generate signed SBOMs, and gate CI builds.
 

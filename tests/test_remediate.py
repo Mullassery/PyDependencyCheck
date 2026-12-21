@@ -143,6 +143,26 @@ class TestPatchPyprojectContent:
         assert '"requests==2.31.0"' in result
         assert '"click>=8.0"' in result
 
+    def test_leaves_packages_with_a_longer_name_alone(self):
+        content = (
+            "dependencies = [\n"
+            '    "requests==2.31.0",\n'
+            '    "types-requests==2.31.0.6",\n'
+            '    "my.requests==1.0",\n'
+            '    "requests_toolbelt==1.0.0",\n'
+            "]\n"
+            '[tool.x]\nextra = ["requests[socks]==2.31.0"]\n'
+        )
+        fixes = [PackageFix("requests", "2.31.0", "2.32.4", ["G"], ["pyproject.toml"])]
+
+        result = patch_pyproject_content(content, fixes)
+
+        assert '"requests==2.32.4"' in result
+        assert '"requests[socks]==2.32.4"' in result
+        assert '"types-requests==2.31.0.6"' in result
+        assert '"my.requests==1.0"' in result
+        assert '"requests_toolbelt==1.0.0"' in result
+
 
 class TestBuildRemediationPlanAndApply:
     def test_full_plan_and_apply_writes_real_file(self, tmp_path):

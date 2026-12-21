@@ -168,7 +168,12 @@ def patch_requirements_content(content: str, fixes: List[PackageFix]) -> str:
 def _toml_pin_pattern(name: str) -> "re.Pattern[str]":
     escaped = re.escape(name)
     flexible = re.sub(r"\\[-_.]", "[-_.]", escaped)
-    return re.compile(rf"({flexible}(?:\[[^\]\"']*\])?==)([^\s\"';,]+)", re.IGNORECASE)
+    # The look-behind keeps `requests` from matching inside a longer name
+    # such as `types-requests` or `my.requests`.
+    return re.compile(
+        rf"(?<![A-Za-z0-9_.\-])({flexible}(?:\[[^\]\"']*\])?==)([^\s\"';,]+)",
+        re.IGNORECASE,
+    )
 
 
 def patch_pyproject_content(content: str, fixes: List[PackageFix]) -> str:

@@ -104,6 +104,20 @@ such as `install_requires=read_requirements()` cannot be resolved statically;
 the scanner emits an explicit warning instead of silently treating the
 project as dependency-free.
 
+## What is tested
+
+**Well**: automated tests run the real code, including failures, against the real database or service it needs. **Partly**: only some paths are tested, or a local stand-in replaces the outside service. **No**: no automated test runs it. Try anything not marked **Well** with your own setup before you rely on it.
+
+| Area | Tested | How | Not tested |
+|---|---|---|---|
+| Unused packages, licenses, SBOMs, reports | **Well** | Python and Rust tests | No known gap |
+| Who added a package (`why`, `trace`) | **Well** | Small real git repositories made by the tests | Long histories |
+| Vulnerabilities from OSV | **Partly** | Saved replies | The live service |
+| Health score | **Partly** | Saved replies | Whether the score predicts problems |
+| GitHub Actions, telemetry | **Partly** | Python tests | A real workflow |
+
+Last checked: 2026-12-23.
+
 ## CycloneDX VEX export
 
 > Deprecated: vulnerability matching and SBOMs belong to

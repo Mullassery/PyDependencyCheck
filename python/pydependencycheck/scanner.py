@@ -17,6 +17,15 @@ except ImportError:
     logger.warning("Rust backend not available, using pure Python (slower)")
 
 
+# One requirement line pip would accept by name: `name`, optional extras, then
+# nothing, a marker, a URL or a version specifier with a version.
+_REQUIREMENT_LINE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9._-]*[A-Za-z0-9])?\s*(?:\[[^\]]*\])?\s*(?:$|;|@\s*\S|\(|(?:[<>]=?|[=!~]==?|===)\s*[^\s=])"
+)
+# Legal in a requirements file, but names no package to look up.
+_UNNAMED_REQUIREMENT = re.compile(r"^(?:[A-Za-z][A-Za-z0-9+.-]*://|\.{0,2}/|\.$|\$\{|\S+\.(?:whl|zip|tar\.gz)$)")
+
+
 def exact_pin_version(version_spec: Optional[str]) -> Optional[str]:
     """Extract a concrete version from a dependency's stored `version`
     field, but only when it unambiguously names one version.
@@ -112,7 +121,43 @@ class DependencyScanner:
         self.parsed_deps: List[Dict[str, Any]] = []
         # Analysis steps that failed or were skipped, in words, so callers can
         # report them instead of mistaking "no result" for "nothing found".
+        # Anything in here makes the run incomplete, which is exit code 2.
         self.errors: List[str] = []
+        # Inputs that were seen but not read (a lock file, a computed
+        # install_requires). Shown to the user; not a failure on their own.
+        self.notes: List[str] = []
+        # Notes that hide dependencies: a failure when nothing else declared any.
+        self._unresolved: List[str] = []
+
+    def _fail(self, message: str) -> None:
+        logger.debug(message)
+        if message not in self.errors:
+            self.errors.append(message)
+
+    def _note(self, message: str, *, unresolved: bool = False) -> None:
+        logger.debug(message)
+        if message not in self.notes:
+            self.notes.append(message)
+        if unresolved and message not in self._unresolved:
+            self._unresolved.append(message)
+
+    def _rel(self, path: Path) -> str:
+        try:
+            return str(path.relative_to(self.project_path))
+        except ValueError:
+            return str(path)
+
+    # Files the scanner can read. The rest of DEPENDENCY_FILES are recognised
+    # so they can be named in a message, but their contents are not parsed.
+    READABLE_FILES = ("pyproject.toml", "setup.py", "setup.cfg", "constraints.txt")
+
+    def readable_files(self) -> List[Path]:
+        """The dependency files found that this scanner can parse."""
+        return [f for f in self.found_files if self._is_readable(f)]
+
+    def _is_readable(self, path: Path) -> bool:
+        name = path.name.lower()
+        return name in self.READABLE_FILES or "requirements" in name
 
     def _is_ignored(self, path: Path) -> bool:
         """Check whether a path falls inside an ignored directory."""
@@ -171,6 +216,7 @@ class DependencyScanner:
 
         for file_path in self.found_files:
             logger.info(f"Parsing {file_path.relative_to(self.project_path)}")
+            self._check_file(file_path)
             deps = self._parse_file(file_path)
             for dep in deps:
                 name = dep["name"]
@@ -198,6 +244,87 @@ class DependencyScanner:
     # which also covers extras_require (the Rust setup parser does not).
     _RUST_PARSEABLE = ("constraints.txt", "pyproject.toml")
 
+    def _check_file(self, file_path: Path) -> None:
+        """Record what the parsers would otherwise drop without a word.
+
+        The parsers skip lines they cannot read, so without this a manifest
+        with a merge-conflict marker or a wrong type scans as "no dependencies".
+        """
+        name = file_path.name.lower()
+        rel = self._rel(file_path)
+        if not self._is_readable(file_path):
+            self._note(f"{rel} is not read; only requirements*.txt, pyproject.toml, setup.py and setup.cfg are")
+        elif name == "pyproject.toml":
+            self._check_pyproject(file_path, rel)
+        elif "requirements" in name or name == "constraints.txt":
+            self._check_requirements(file_path, rel)
+
+    def _check_requirements(self, file_path: Path, rel: str) -> None:
+        try:
+            text = file_path.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            return  # the parser reports it
+        scanned = {f.resolve() for f in self.found_files}
+        pending, start = "", 0
+        for number, raw in enumerate(text.splitlines(), 1):
+            if not pending:
+                start = number
+            if raw.rstrip().endswith("\\"):
+                pending += raw.rstrip()[:-1] + " "
+                continue
+            line = re.sub(r"(^|\s)#.*$", "", pending + raw).strip()
+            pending = ""
+            include = re.match(r"^(?:-r|-c|--requirement|--constraint)[\s=]*(\S+)", line)
+            if include:
+                target = include.group(1)
+                if "://" in target:
+                    self._note(f"{rel}:{start} includes {target}, which is not read", unresolved=True)
+                elif not (file_path.parent / target).is_file():
+                    self._fail(f"{rel}:{start} includes {target}, which does not exist")
+                elif line.startswith(("-c", "--constraint")):
+                    pass  # constrains versions, declares no dependency
+                elif (file_path.parent / target).resolve() not in scanned:
+                    self._note(f"{rel}:{start} includes {target}, which is not read", unresolved=True)
+                continue
+            if not line or line.startswith("-"):
+                continue
+            line = re.split(r"\s--", line, maxsplit=1)[0].strip()
+            if _UNNAMED_REQUIREMENT.match(line):
+                self._note(f"{rel}:{start} installs {line!r}, which names no package to check", unresolved=True)
+            elif not _REQUIREMENT_LINE.match(line):
+                self._fail(f"{rel}:{start} is not a valid requirement: {line[:80]!r}")
+
+    def _check_pyproject(self, file_path: Path, rel: str) -> None:
+        try:
+            import tomllib
+        except ImportError:
+            try:
+                import tomli as tomllib  # type: ignore
+            except ImportError:
+                return  # the Rust parser still reports broken TOML
+        try:
+            project = tomllib.loads(file_path.read_text(encoding="utf-8")).get("project", {})
+        except (OSError, ValueError):
+            return  # the parser reports it
+        if not isinstance(project, dict):
+            self._fail(f"{rel}: [project] must be a table")
+            return
+        groups = {"dependencies": project.get("dependencies", [])}
+        optional = project.get("optional-dependencies", {})
+        if isinstance(optional, dict):
+            groups.update({f"optional-dependencies.{k}": v for k, v in optional.items()})
+        else:
+            self._fail(f"{rel}: project.optional-dependencies must be a table")
+        for key, values in groups.items():
+            if not isinstance(values, list) or not all(isinstance(v, str) for v in values):
+                self._fail(f"{rel}: project.{key} must be a list of strings")
+                continue
+            for value in values:
+                if not _REQUIREMENT_LINE.match(value.strip()):
+                    self._fail(f"{rel}: project.{key} has an invalid requirement: {value[:80]!r}")
+        if "dependencies" in (project.get("dynamic") or []):
+            self._note(f"{rel} computes its dependencies at build time (project.dynamic)", unresolved=True)
+
     def _parse_file(self, file_path: Path) -> List[Dict[str, Any]]:
         """Parse a single dependency file"""
         file_name = file_path.name.lower()
@@ -216,8 +343,7 @@ class DependencyScanner:
         elif file_name in ("setup.py", "setup.cfg"):
             return self._parse_setup_file(file_path)
         else:
-            logger.warning(f"Unsupported file type: {file_name}")
-            return []
+            return []  # _check_file noted it
 
     def _parse_file_rust(self, file_path: Path) -> List[Dict[str, Any]]:
         """Parse using the Rust PEP 508 parser.
@@ -276,7 +402,7 @@ class DependencyScanner:
                     }
                 )
         except Exception as e:
-            logger.error(f"Failed to parse {file_path}: {e}")
+            self._fail(f"{self._rel(file_path)} could not be read: {e}")
 
         return dependencies
 
@@ -289,7 +415,9 @@ class DependencyScanner:
             try:
                 import tomli as tomllib  # type: ignore
             except ImportError:
-                logger.warning("tomli not installed, skipping pyproject.toml")
+                self._fail(
+                    f"{self._rel(file_path)} could not be parsed (install tomli for a detailed error on this Python)"
+                )
                 return []
 
         try:
@@ -326,7 +454,7 @@ class DependencyScanner:
                         )
 
         except Exception as e:
-            logger.error(f"Failed to parse {file_path}: {e}")
+            self._fail(f"{self._rel(file_path)} could not be parsed: {e}")
 
         return dependencies
 
@@ -403,9 +531,10 @@ class DependencyScanner:
 
         parser = configparser.ConfigParser()
         try:
-            parser.read(file_path, encoding="utf-8")
+            with open(file_path, encoding="utf-8") as handle:
+                parser.read_file(handle)
         except Exception as e:
-            logger.warning("Failed to parse %s: %s", file_path, e)
+            self._fail(f"{self._rel(file_path)} could not be parsed: {e}")
             return []
 
         dependencies: List[Dict[str, Any]] = []
@@ -441,7 +570,7 @@ class DependencyScanner:
             source = file_path.read_text(encoding="utf-8")
             tree = ast.parse(source, filename=str(file_path))
         except Exception as e:
-            logger.warning("Failed to parse %s: %s", file_path, e)
+            self._fail(f"{self._rel(file_path)} could not be parsed: {e}")
             return []
 
         dependencies: List[Dict[str, Any]] = []
@@ -473,6 +602,10 @@ class DependencyScanner:
             found_setup_call = True
             for kw in node.keywords:
                 if kw.arg == "install_requires":
+                    if not isinstance(kw.value, (ast.List, ast.Tuple, ast.Set)) and not literal_strings(kw.value):
+                        self._note(
+                            f"{self._rel(file_path)} computes install_requires, so it cannot be read", unresolved=True
+                        )
                     for req in literal_strings(kw.value):
                         dependencies.extend(self._dep_from_requirement(req, file_path, dev=False))
                 elif kw.arg == "extras_require" and isinstance(kw.value, ast.Dict):
@@ -494,15 +627,26 @@ class DependencyScanner:
     def scan(self) -> ScanResult:
         """Execute full dependency scan"""
         result = ScanResult()
+        self.errors, self.notes, self._unresolved = [], [], []
 
         # Find all dependency files
         self.find_dependency_files()
-        if not self.found_files:
-            logger.warning(f"No dependency files found in {self.project_path}")
 
         # Parse dependencies
         self.parse_dependencies()
         result.dependencies = self.parsed_deps
+
+        # "No dependencies" is only a result when a file that could be read said so.
+        if not self.readable_files():
+            seen = ", ".join(self._rel(f) for f in self.found_files)
+            self._fail(
+                f"no requirements.txt, pyproject.toml, setup.py or setup.cfg found under {self.project_path}"
+                + (f" (found {seen}, which cannot be read)" if seen else "")
+                + "; pass --path with the project root"
+            )
+        elif not self.parsed_deps:
+            for message in self._unresolved:
+                self._fail(f"no dependencies could be read: {message}")
 
         # Count direct vs transitive
         result.direct_count = sum(1 for dep in self.parsed_deps if dep.get("direct", False))
@@ -562,8 +706,7 @@ class DependencyScanner:
         """Find declared dependencies that are never imported anywhere in
         the project, with a confidence level (High/Medium/Low)."""
         if not HAS_RUST_BACKEND:
-            logger.warning("Rust backend not available, skipping dead-dependency scan")
-            self.errors.append("unused-package scan skipped: the native extension is not available")
+            self._fail("unused-package scan skipped: the native extension is not available")
             return []
 
         installed = [dep["name"] for dep in self.parsed_deps]
@@ -573,8 +716,7 @@ class DependencyScanner:
         try:
             dead = _pydependencycheck.ast.find_dead_packages(str(self.project_path), installed)
         except Exception as e:
-            logger.error(f"Dead-dependency scan failed: {e}")
-            self.errors.append(f"unused-package scan failed: {e}")
+            self._fail(f"unused-package scan failed: {e}")
             return []
 
         # The native scan compares distribution names with import names, so a
@@ -598,10 +740,11 @@ class DependencyScanner:
         version to test against -- a range/compatible-release specifier
         (`>=2.0,<3.0`, `~=8.1`) doesn't resolve to a single version without
         actually resolving the dependency, so those are skipped rather than
-        guessed at.
+        guessed at, and counted in `notes`. A lookup that fails is recorded in
+        `errors`: "could not check" must not read as "nothing found".
         """
         if not HAS_RUST_BACKEND:
-            logger.warning("Rust backend not available, skipping vulnerability scan")
+            self._fail("vulnerability scan skipped: the native extension is not available")
             return []
 
         pinned = [
@@ -609,14 +752,27 @@ class DependencyScanner:
             for dep in self.parsed_deps
             if (version := exact_pin_version(dep.get("version"))) is not None
         ]
-        if not pinned:
-            return []
+        unpinned = len(self.parsed_deps) - len(pinned)
+        if unpinned:
+            self._note(
+                f"{unpinned} of {len(self.parsed_deps)} dependencies are not pinned with ==, "
+                "so they were not checked for vulnerabilities"
+            )
 
-        try:
-            vulns = _pydependencycheck.security.scan_vulnerabilities(pinned)
-        except Exception as e:
-            logger.error(f"Vulnerability scan failed: {e}")
-            return []
+        vulns = []
+        failed: List[str] = []
+        reason = ""
+        for name, version in pinned:
+            try:
+                vulns.extend(_pydependencycheck.security.scan_package(name, version))
+            except Exception as e:
+                failed.append(name)
+                reason = reason or str(e)
+        if failed:
+            self._fail(
+                f"vulnerability lookup (OSV) failed for {len(failed)} of {len(pinned)} pinned packages "
+                f"({', '.join(failed[:5])}{', ...' if len(failed) > 5 else ''}): {reason}"
+            )
 
         return [
             {

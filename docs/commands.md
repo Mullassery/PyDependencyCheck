@@ -84,7 +84,7 @@ See [SBOM](sbom.md).
 
 ## `gate`
 
-CI gate with a non-zero exit on failure.
+CI gate: exits `1` when a limit is missed and `2` when the check could not finish.
 
 ```text
 pydependencycheck gate [-p PATH] [--min-health N] [--max-dead-deps N] [--offline]

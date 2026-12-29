@@ -1,7 +1,7 @@
 # CI gating with GitHub Actions
 
 `pydependencycheck gate` computes the same health score as `health` and exits
-non-zero when your criteria fail. It is designed to run as a CI step; no hosted
+`1` when your criteria fail. It is designed to run as a CI step; no hosted
 service is required.
 
 ## Command
@@ -26,7 +26,14 @@ The gate exits `1` if **any** of these is true:
 - the health score is below your `--min-health` value;
 - unused dependencies exceed `--max-dead-deps`.
 
-Otherwise it exits `0`.
+It exits `2`, whatever else it found, if the check could not finish:
+
+- no dependency file could be read, or one could not be parsed;
+- OSV or PyPI did not answer (use `--offline` to skip them on purpose);
+- a flag or path is wrong.
+
+Otherwise it exits `0`. The codes are the same in every gate tool of the family; see
+[CI Exit Codes & Failure Modes](../README.md#ci-exit-codes--failure-modes).
 
 > The built-in floor of 50 applies even if you pass a lower `--min-health`.
 > Raising `--min-health` makes the gate stricter; lowering it below 50 does not

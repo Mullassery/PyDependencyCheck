@@ -13,6 +13,18 @@ in the current release.
 
 ## [Unreleased]
 
+### Changed
+- **Breaking:** exit codes now match the other gate tools: `0` pass, `1` policy violation, `2` no
+  verdict, `130` interrupted. A run that could not check everything exits `2`: a missing or
+  unparseable dependency file, a failed OSV or PyPI lookup, `drift` without a baseline, `why` for
+  an unknown package, a failed signature, or no command.
+
+### Fixed
+- `gate`, `health` and `check` no longer pass when a vulnerability lookup failed or a dependency
+  file could not be read. `check` still writes its report, with `DEPCHECK.SCAN.FAILED`.
+- The generated GitHub Actions workflow called `scan . --save-snapshot`, which is not a valid
+  command line; it now calls `scan --save-snapshot`.
+
 ## [1.6.0] - 2026-12-14
 
 ### Added

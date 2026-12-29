@@ -53,6 +53,8 @@ class LicenseAnalyzer:
     def __init__(self, cache_licenses: bool = True):
         self.cache: Dict[str, LicenseInfo] = {}
         self.cache_licenses = cache_licenses
+        # Packages whose licence lookup failed (PyPI unreachable or erroring).
+        self.failures: Dict[str, str] = {}
 
     def analyze_package(self, package_name: str, version: Optional[str] = None) -> LicenseInfo:
         """Analyze a package for licenses"""
@@ -68,6 +70,9 @@ class LicenseAnalyzer:
             info = self._fetch_from_pypi(package_name, version)
         except Exception as e:
             logger.debug(f"Failed to fetch license from PyPI: {e}")
+            # A 404 is not a failure: a private package is simply not on PyPI.
+            if getattr(getattr(e, "response", None), "status_code", None) != 404:
+                self.failures[package_name] = str(e)
 
         # Classify risk level
         info = self._classify_risk(info)

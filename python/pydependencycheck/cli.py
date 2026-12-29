@@ -1,9 +1,10 @@
 """PyDependencyCheck CLI: Command-line interface for dependency analysis"""
 
 import json
+import os
 import sys
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, Iterable, List, Optional, Tuple
 
 import click
 from rich.console import Console
@@ -22,6 +23,14 @@ from .telemetry import TelemetryConfig, TelemetryManager
 
 console = Console()
 
+# The CI exit-code contract shared by the family's gate tools (see "CI Exit
+# Codes & Failure Modes" in the README). 0 and 1 are verdicts; 2 means there is
+# none, so an incomplete run exits 2 even when it also found a violation.
+EXIT_PASS = 0
+EXIT_VIOLATION = 1
+EXIT_ERROR = 2
+EXIT_INTERRUPTED = 130
+
 
 def _deprecated(owner_cmd: str) -> None:
     """Point users at the family's owner of this capability (on stderr, so piped output stays clean)."""
@@ -30,6 +39,42 @@ def _deprecated(owner_cmd: str) -> None:
         f"Python included. Use `{owner_cmd}`. This command keeps working for now.",
         err=True,
     )
+
+
+def _error(message: str) -> None:
+    click.echo(f"error: {message}", err=True)
+
+
+def _exit_if_incomplete(errors: Iterable[str]) -> None:
+    """Exit 2 when any step could not run: a partial result is not a pass."""
+    errors = [*errors]
+    for message in errors:
+        _error(message)
+    if errors:
+        sys.exit(EXIT_ERROR)
+
+
+def _print_notes(scanner: DependencyScanner) -> None:
+    for message in scanner.notes:
+        click.echo(f"note: {message}", err=True)
+
+
+def _scan(path: str) -> Tuple[DependencyScanner, ScanResult]:
+    """Scan ``path``, or exit 2 when its dependency files are missing or unreadable."""
+    scanner = DependencyScanner(path)
+    with Console(stderr=True).status("[bold]Scanning project...[/bold]"):
+        result = scanner.scan()
+    _print_notes(scanner)
+    _exit_if_incomplete(scanner.errors)
+    return scanner, result
+
+
+def _lookup_error(what: str, failures: Dict[str, str]) -> List[str]:
+    if not failures:
+        return []
+    names = [*failures]
+    shown = ", ".join(names[:5]) + (", ..." if len(names) > 5 else "")
+    return [f"{what} (PyPI) failed for {len(names)} packages ({shown}): {failures[names[0]]}"]
 
 
 @click.group()
@@ -57,9 +102,7 @@ def cli():
 @click.option("--save-snapshot", is_flag=True, help="Save scan result to cache")
 def scan(path: str, output: Optional[str], format: str, save_snapshot: bool):
     """Scan a project for dependencies"""
-    with console.status("[bold]Scanning project...[/bold]"):
-        scanner = DependencyScanner(path)
-        result = scanner.scan()
+    _scanner, result = _scan(path)
 
     # Save snapshot if requested
     if save_snapshot:
@@ -117,14 +160,13 @@ def scan(path: str, output: Optional[str], format: str, save_snapshot: bool):
 @click.option("--path", "-p", type=click.Path(exists=True), default=".", help="Project path")
 def why(package: str, path: str):
     """Explain why a dependency is installed"""
-    scanner = DependencyScanner(path)
-    result = scanner.scan()
+    _scanner, result = _scan(path)
 
     # Find the package in results
     dep = next((d for d in result.dependencies if d["name"].lower() == package.lower()), None)
     if not dep:
-        console.print(f"[red]✗[/red] Package '{package}' not found")
-        sys.exit(1)
+        _error(f"package '{package}' is not declared in this project")
+        sys.exit(EXIT_ERROR)
 
     git = GitIntegration(path)
     blame_info = git.get_blame(package)
@@ -154,8 +196,7 @@ def trace(package: str, path: str):
     that introduced, upgraded, downgraded, or removed it -- reconstructed
     from real git history, not simulated data.
     """
-    scanner = DependencyScanner(path)
-    result = scanner.scan()
+    _scanner, result = _scan(path)
 
     dep = next((d for d in result.dependencies if d["name"].lower() == package.lower()), None)
 
@@ -208,8 +249,7 @@ def trace(package: str, path: str):
 @click.option("--limit", "-l", type=int, default=20, help="Maximum packages to show")
 def list(path: str, limit: int):
     """List all dependencies"""
-    scanner = DependencyScanner(path)
-    result = scanner.scan()
+    _scanner, result = _scan(path)
 
     if not result.dependencies:
         console.print("[yellow]No dependencies found[/yellow]")
@@ -235,8 +275,10 @@ def list(path: str, limit: int):
 def _compute_health(path: str, offline: bool, telemetry_mgr: Optional[TelemetryManager] = None):
     """Shared health computation used by both `health` and `gate`.
 
-    Returns (ScanResult, HealthScore, vulnerabilities, dead_deps) so callers
-    can both display and act on (e.g. exit-code gate) the same real data.
+    Returns (scanner, ScanResult, HealthScore, vulnerabilities, dead_deps) so
+    callers can both display and act on (e.g. exit-code gate) the same real
+    data. ``scanner.errors`` lists every step that could not run; callers must
+    turn a non-empty list into exit code 2, because the score leaves them out.
     """
     scanner = DependencyScanner(path)
 
@@ -251,7 +293,9 @@ def _compute_health(path: str, offline: bool, telemetry_mgr: Optional[TelemetryM
         stale: List[str] = []
     else:
         vulns = scanner.check_vulnerabilities()
-        stale = PackageStalenessChecker().find_stale_packages(result.dependencies)
+        checker = PackageStalenessChecker()
+        stale = checker.find_stale_packages(result.dependencies)
+        scanner.errors.extend(_lookup_error("release-date lookup", checker.failures))
 
     dead = scanner.find_dead_dependencies()
     dead_names = [d["name"] for d in dead]
@@ -276,7 +320,7 @@ def _compute_health(path: str, offline: bool, telemetry_mgr: Optional[TelemetryM
         low = sum(1 for v in vulns if v.get("severity") == "LOW")
         telemetry_mgr.record_vulnerability_metric(critical, high, medium, low)
 
-    return result, score, vulns, dead_names
+    return scanner, result, score, vulns, dead_names
 
 
 @cli.command()
@@ -306,7 +350,7 @@ def health(path: str, offline: bool, save_snapshot: bool, otel: bool, otel_expor
         telemetry_mgr = TelemetryManager(TelemetryConfig(enabled=True, exporter=otel_exporter))
 
     with console.status("[bold]Computing dependency health (scan, vulnerabilities, staleness)...[/bold]"):
-        result, score, vulns, dead_names = _compute_health(path, offline, telemetry_mgr)
+        scanner, result, score, vulns, dead_names = _compute_health(path, offline, telemetry_mgr)
 
     from .dashboard import CLIDashboard
 
@@ -334,6 +378,9 @@ def health(path: str, offline: bool, save_snapshot: bool, otel: bool, otel_expor
     if telemetry_mgr:
         telemetry_mgr.shutdown()
 
+    _print_notes(scanner)
+    _exit_if_incomplete(scanner.errors)
+
 
 @cli.command()
 @click.option("--path", "-p", type=click.Path(exists=True), default=".", help="Project path")
@@ -342,8 +389,7 @@ def snapshot(path: str, save: bool):
     """Manage dependency snapshots"""
     from .storage import SnapshotStorage
 
-    scanner = DependencyScanner(path)
-    result = scanner.scan()
+    _scanner, result = _scan(path)
 
     storage = SnapshotStorage()
 
@@ -389,13 +435,13 @@ def drift(path: str, baseline: str):
 
     latest = storage.get_latest_snapshot(path)
     if not latest:
-        console.print("[yellow]No current snapshot. Run 'scan' first.[/yellow]")
-        return
+        _error("no current snapshot, so there is nothing to compare; run 'scan --save-snapshot' first")
+        sys.exit(EXIT_ERROR)
 
     baseline_snap = storage.get_baseline(path)
     if not baseline_snap:
-        console.print(f"[yellow]No baseline '{baseline}' set. Run 'snapshot --save' first.[/yellow]")
-        return
+        _error(f"no baseline '{baseline}' set, so there is nothing to compare; run 'snapshot --save' first")
+        sys.exit(EXIT_ERROR)
 
     drift_info = storage._compute_drift(baseline_snap.dependencies, latest.dependencies)
 
@@ -434,9 +480,7 @@ def export(path: str, sbom_format: str, output: Optional[str], sign: bool, key_p
     Deprecated: use `pydeepmesh sbom` (all ecosystems).
     """
     _deprecated("pydeepmesh sbom PATH --format cyclonedx")
-    scanner = DependencyScanner(path)
-    with console.status("[bold]Scanning project...[/bold]"):
-        result = scanner.scan()
+    _scanner, result = _scan(path)
 
     project_name = Path(path).resolve().name
 
@@ -449,12 +493,12 @@ def export(path: str, sbom_format: str, output: Optional[str], sign: bool, key_p
 
     if sign:
         if not key_path:
-            console.print("[red]✗[/red] --sign requires --key <path-to-private-key.pem>")
-            sys.exit(1)
+            _error("--sign requires --key <path-to-private-key.pem>")
+            sys.exit(EXIT_ERROR)
         signer = SBOMSigner(private_key_path=key_path)
         if not signer.private_key:
-            console.print("[red]✗[/red] Failed to load signing key (see logs); SBOM not signed")
-            sys.exit(1)
+            _error("failed to load signing key (see logs); SBOM not signed")
+            sys.exit(EXIT_ERROR)
         sbom = signer.sign_sbom(sbom)
 
     output_data = json.dumps(sbom, indent=2)
@@ -476,7 +520,7 @@ def export(path: str, sbom_format: str, output: Optional[str], sign: bool, key_p
 @click.option(
     "--project-license", type=str, default=None, help="Your project's license (e.g. MIT) for compatibility check"
 )
-@click.option("--fail-on-restricted", is_flag=True, help="Exit non-zero if any restricted/copyleft license is found")
+@click.option("--fail-on-restricted", is_flag=True, help="Exit 1 if any restricted/copyleft license is found")
 def licenses_cmd(path: str, project_license: Optional[str], fail_on_restricted: bool):
     """Analyze dependency licenses for supply-chain compliance risk
 
@@ -484,9 +528,7 @@ def licenses_cmd(path: str, project_license: Optional[str], fail_on_restricted: 
     classifies each as permissive/copyleft/restricted/unknown, and
     optionally checks compatibility against your project's own license.
     """
-    scanner = DependencyScanner(path)
-    with console.status("[bold]Scanning project...[/bold]"):
-        result = scanner.scan()
+    _scanner, result = _scan(path)
 
     analyzer = LicenseAnalyzer()
     with console.status("[bold]Fetching license metadata from PyPI...[/bold]"):
@@ -520,8 +562,9 @@ def licenses_cmd(path: str, project_license: Optional[str], fail_on_restricted: 
             for conflict in conflicts:
                 console.print(f"  - {conflict}")
 
+    _exit_if_incomplete(_lookup_error("licence lookup", analyzer.failures))
     if fail_on_restricted and (report["restricted"] > 0 or conflicts):
-        sys.exit(1)
+        sys.exit(EXIT_VIOLATION)
 
 
 @cli.command()
@@ -530,7 +573,10 @@ def licenses_cmd(path: str, project_license: Optional[str], fail_on_restricted: 
 @click.option("--max-dead-deps", type=int, default=10, help="Maximum acceptable count of unused dependencies")
 @click.option("--offline", is_flag=True, help="Skip network calls (OSV/PyPI) for a fully local gate check")
 def gate(path: str, min_health: int, max_dead_deps: int, offline: bool):
-    """CI gate: exit non-zero if the project fails dependency health criteria
+    """CI gate: exit 1 if the project fails dependency health criteria
+
+    Exit codes: 0 passed, 1 a criterion failed, 2 the check could not complete
+    (no readable dependency file, a parse error, a failed OSV or PyPI lookup).
 
     Designed for GitHub Actions (and any other CI): computes the same real
     health score as `health`, emits GitHub Actions ::error/::warning/::notice
@@ -539,7 +585,7 @@ def gate(path: str, min_health: int, max_dead_deps: int, offline: bool):
     step (and therefore the job) fails correctly on either platform.
     """
     with console.status("[bold]Computing dependency health for CI gate...[/bold]"):
-        result, score, vulns, dead_names = _compute_health(path, offline)
+        scanner, _result, score, vulns, dead_names = _compute_health(path, offline)
 
     critical_vulns = sum(1 for v in vulns if v.get("severity") == "CRITICAL")
 
@@ -567,12 +613,17 @@ def gate(path: str, min_health: int, max_dead_deps: int, offline: bool):
     console.print(f"[bold]Critical vulnerabilities:[/bold] {critical_vulns}")
     console.print(f"[bold]Unused dependencies:[/bold] {len(dead_names)}")
 
+    _print_notes(scanner)
+    if scanner.errors:
+        console.print("\n[red]✗ Gate could not complete[/red]: the numbers above leave out the steps that failed")
+        if reporter.in_ci:
+            for message in scanner.errors:
+                reporter._output_annotation("error", f"Gate could not complete: {message}")
+        _exit_if_incomplete(scanner.errors)
     if should_fail:
         console.print("\n[red]✗ Gate FAILED[/red]")
-        sys.exit(1)
-    else:
-        console.print("\n[green]✓ Gate PASSED[/green]")
-        sys.exit(0)
+        sys.exit(EXIT_VIOLATION)
+    console.print("\n[green]✓ Gate PASSED[/green]")
 
 
 @cli.command()
@@ -599,10 +650,10 @@ def remediate(path: str, apply_: bool, pr: bool, branch: Optional[str], base_bra
     """
     from .remediate import RemediationError, RemediationRunner, build_remediation_plan
 
-    with console.status("[bold]Scanning and checking vulnerabilities...[/bold]"):
-        scanner = DependencyScanner(path)
-        result = scanner.scan()
+    scanner, result = _scan(path)
+    with console.status("[bold]Checking vulnerabilities...[/bold]"):
         vulns = scanner.check_vulnerabilities()
+        _exit_if_incomplete(scanner.errors)
         plan = build_remediation_plan(path, result.dependencies, vulns)
 
     if not plan.has_fixes:
@@ -653,8 +704,8 @@ def remediate(path: str, apply_: bool, pr: bool, branch: Optional[str], base_bra
                     f"open a PR from '{branch_name}' into '{resolved_base}' manually"
                 )
         except RemediationError as e:
-            console.print(f"\n[red]✗ Remediation failed:[/red] {e}")
-            sys.exit(1)
+            _error(f"remediation failed: {e}")
+            sys.exit(EXIT_ERROR)
     else:
         from .remediate import apply_plan
 
@@ -707,10 +758,10 @@ def vex(path: str, output: str, state: str):
 
     from .vex import write_vex
 
-    scanner = DependencyScanner(path)
-    with console.status("[bold]Scanning dependencies and advisories...[/bold]"):
-        scanner.scan()
+    scanner, _result = _scan(path)
+    with console.status("[bold]Checking advisories...[/bold]"):
         vulnerabilities = scanner.check_vulnerabilities()
+    _exit_if_incomplete(scanner.errors)
     write_vex(
         vulnerabilities,
         output,
@@ -762,7 +813,9 @@ def check(path, fmt, output, offline, project_license, min_health, used_by, fail
     Unused packages, licence risk, stale packages and the health score, each
     linked to the files and Airflow DAGs that import the package. Vulnerabilities
     come from PyDeepMesh (`pydeepmesh audit`), not from here. Exit codes: 0 ok,
-    1 a finding at --fail-on or worse, 2 bad input.
+    1 a finding at --fail-on or worse, 2 bad input or a check that could not
+    complete (the document is still written, with a DEPCHECK.SCAN.FAILED
+    finding per step).
     """
     import re as _re
 
@@ -778,22 +831,17 @@ def check(path, fmt, output, offline, project_license, min_health, used_by, fail
             )
             sys.exit(2)
     scanner = DependencyScanner(path)
-    files = [str(f) for f in scanner.find_dependency_files()]
+    scanner.find_dependency_files()
+    files = [str(f) for f in scanner.readable_files()]
     if not files:
-        click.echo(
-            f"error: no requirements.txt, pyproject.toml, setup.py or setup.cfg found under {path}; "
-            "pass --path to the project root.",
-            err=True,
-        )
-        sys.exit(2)
+        scanner.scan()  # words the error
+        _exit_if_incomplete(scanner.errors)
     doc = paif_report.new_document(["pydependencycheck", *sys.argv[1:]], path, files)
     with _paif.otel_span("pydependencycheck.check", doc):
-        result, score, _vulns, dead_names = _compute_health(path, offline)
+        scanner, result, score, _vulns, dead_names = _compute_health(path, offline)
         usage = FileUsage(path)
         builder = paif_report.Builder(doc, path, usage, used_by)
-        scanner.scan()
         builder.unused(result.dependencies, scanner.find_dead_dependencies())
-        builder.scan_errors(scanner.errors)
         builder.unparsed()
         if offline:
             builder.offline()
@@ -807,13 +855,17 @@ def check(path, fmt, output, offline, project_license, min_health, used_by, fail
                 all_licenses = [lic for pkg in report["packages"] for lic in pkg["licenses"]]
                 _ok, conflicts = analyzer.check_compatibility(project_license, all_licenses)
             builder.licenses(result.dependencies, report, conflicts, project_license)
+            scanner.errors.extend(_lookup_error("licence lookup", analyzer.failures))
+        builder.scan_errors(scanner.errors)
         builder.health(score, min_health, offline)
         doc.count("python.project:" + paif_report.project_name(path), len(result.dependencies), "input")
     try:
         doc.write(output)
     except OSError as exc:
-        click.echo(f"error: {exc}", err=True)
-        sys.exit(2)
+        _error(str(exc))
+        sys.exit(EXIT_ERROR)
+    _print_notes(scanner)
+    _exit_if_incomplete(scanner.errors)
     sys.exit(paif_report.exit_code(doc, fail_on))
 
 
@@ -831,16 +883,33 @@ def family_command(as_json: bool, inbox: "str | None", no_probe: bool) -> None:
     click.get_current_context().exit(code)
 
 
-def main():
-    """Main entry point"""
+def main() -> None:
+    """Main entry point.
+
+    Python exits 1 on an uncaught exception and Click exits 1 on some of its
+    own errors; both would read as "policy violation", so they become 2 here.
+    """
+    if len(sys.argv) < 2:
+        # Nothing was checked, e.g. an empty variable in a CI script.
+        click.echo(cli.get_help(click.Context(cli, info_name="pydependencycheck")), err=True)
+        sys.exit(EXIT_ERROR)
     try:
-        cli()
-    except KeyboardInterrupt:
-        console.print("\n[yellow]Interrupted[/yellow]")
-        sys.exit(1)
+        code = cli(standalone_mode=False)
+        sys.stdout.flush()
+    except click.ClickException as e:
+        e.show()
+        code = EXIT_ERROR
+    except (KeyboardInterrupt, click.Abort):
+        click.echo("Interrupted", err=True)
+        code = EXIT_INTERRUPTED
+    except BrokenPipeError:
+        # The reader went away; stop Python failing again when it flushes at exit.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        code = EXIT_ERROR
     except Exception as e:
-        console.print(f"[red]Error:[/red] {e}")
-        sys.exit(1)
+        _error(f"{type(e).__name__}: {e}")
+        code = EXIT_ERROR
+    sys.exit(code if isinstance(code, int) else EXIT_PASS)
 
 
 if __name__ == "__main__":

@@ -107,7 +107,7 @@ class TestExportCommand:
 
     def test_export_sign_without_key_fails_cleanly(self, runner, project):
         result = runner.invoke(cli, ["export", "--path", str(project), "--sign"])
-        assert result.exit_code == 1
+        assert result.exit_code == 2
         assert "--sign requires --key" in result.output
 
     def test_export_output_survives_shell_redirection(self, project):

@@ -154,7 +154,7 @@ jobs:
 
       - name: Scan dependencies
         run: |
-          pydependencycheck scan . --save-snapshot
+          pydependencycheck scan --save-snapshot
 
       - name: Check for vulnerabilities
         run: |

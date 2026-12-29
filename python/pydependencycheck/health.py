@@ -28,6 +28,9 @@ class PackageStalenessChecker:
 
     def __init__(self, timeout: float = 5.0):
         self.timeout = timeout
+        # Packages whose lookup failed (PyPI unreachable or erroring), and why.
+        # A 404 is not a failure: a private package is simply not on PyPI.
+        self.failures: Dict[str, str] = {}
 
     def last_release_date(self, package_name: str) -> Optional[datetime]:
         """Return the upload time of the most recent release, if known."""
@@ -37,6 +40,8 @@ class PackageStalenessChecker:
             data = response.json()
         except Exception as e:
             logger.debug(f"Failed to fetch PyPI metadata for {package_name}: {e}")
+            if getattr(getattr(e, "response", None), "status_code", None) != 404:
+                self.failures[package_name] = str(e)
             return None
 
         latest_upload: Optional[datetime] = None

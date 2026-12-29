@@ -21,6 +21,27 @@ Dependency intelligence and supply-chain security for Python projects. Scan depe
 
 > **Not affiliated with [OWASP Dependency-Check](https://owasp.org/www-project-dependency-check/):** the names are similar, but OWASP Dependency-Check is a separate multi-language SCA tool. PyDependencyCheck is a Python-specific CLI focused on provenance and governance.
 
+## CI Exit Codes & Failure Modes
+
+`PyDependencyCheck`, `PyTaskWireCheck`, `CodeAtlas` and `PyBeamGuard` use the same exit codes:
+
+| Code | Meaning | In CI |
+| --- | --- | --- |
+| `0` | **Pass**: the check covered all its inputs and nothing reached the threshold | Continue |
+| `1` | **Policy violation**: the check covered all its inputs and a finding reached the threshold | Fix the finding |
+| `2` | **No verdict**: bad flag or config, missing or unreadable input, parse error, failed lookup, or crash | Fix the run |
+| `130` | Interrupted (`Ctrl-C`) | Run again |
+
+- `2` wins over `1`: if part of the input could not be checked, the result is `2` even when there are findings.
+- Settings that relax the threshold, such as `--fail-on never`, turn off `1`, never `2`.
+- An input you name but that is missing is an error. It is not treated as empty.
+
+In PyDependencyCheck:
+
+- **`1`**: `gate` misses a limit, `check` has a finding at `--fail-on` (default `high`), or `licenses --fail-on-restricted` finds a restricted license.
+- **`2`**: a dependency file is missing or cannot be parsed, OSV or PyPI does not answer, or `drift` has no baseline. `check` still writes its report, with a `DEPCHECK.SCAN.FAILED` finding.
+- **Can still be `0`**: `--offline` skips the OSV and PyPI lookups because you asked it to. Packages without an exact version are not checked for vulnerabilities, and Pipfiles are not read; both are printed as notes. A source file that cannot be parsed is a low finding (`DEPCHECK.SOURCE.UNPARSED`).
+
 ## Which project do I need?
 
 Part of the Mullassery open-source family. These tools have similar names — here is the short version of who does what:
@@ -67,7 +88,7 @@ Introduced by:
 
 ## Features / Highlights
 
-- **CI gating**: `pydependencycheck gate --min-health` exits non-zero with GitHub Actions annotations when thresholds fail.
+- **CI gating**: `pydependencycheck gate --min-health` exits `1` with GitHub Actions annotations when a limit is missed.
 - **Provenance**: `why` and `trace` show who added/changed a dependency and full git history.
 - **Vulnerability scanning**: Checks against OSV (Open Source Vulnerabilities) in real time.
 - **Unused dependency detection**: AST-based detection of unused packages in your codebase.
@@ -114,9 +135,10 @@ project as dependency-free.
 | Who added a package (`why`, `trace`) | **Well** | Small real git repositories made by the tests | Long histories |
 | Vulnerabilities from OSV | **Partly** | Saved replies | The live service |
 | Health score | **Partly** | Saved replies | Whether the score predicts problems |
+| CI exit codes | **Well** | Tests run the command on missing, broken and unreadable input | Windows |
 | GitHub Actions, telemetry | **Partly** | Python tests | A real workflow |
 
-Last checked: 2026-12-23.
+Last checked: 2026-12-29.
 
 ## CycloneDX VEX export
 
@@ -238,7 +260,7 @@ pydependencycheck check --path . --output deps.paif.json --project-license MIT
   downstream to the files that import it and to the Airflow DAGs those files
   define, so PyBlastRadius can show which pipelines a library problem reaches.
   `--used-by airflow.dag:orders_daily` adds links it cannot find itself.
-* Exit codes: 0 ok, 1 a finding at `--fail-on` (default `high`), 2 bad input.
+* Exit codes: see [CI Exit Codes & Failure Modes](#ci-exit-codes--failure-modes).
 
 ## Known issues and deferred work
 

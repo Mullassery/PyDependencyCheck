@@ -1,6 +1,6 @@
 # PyDependencyCheck — Honest Status
 
-**Current Version:** v1.5.0 (matches the version live on PyPI on 2026-10-19)
+**Current Version:** v1.6.0 (PyPI has 1.5.1)
 **Last Updated:** 2026-10-19
 
 > This file is a dated engineering snapshot, not the primary user

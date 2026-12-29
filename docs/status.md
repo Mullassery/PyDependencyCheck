@@ -31,7 +31,7 @@ and [`internal/AUDIT_FINDINGS.md`](internal/AUDIT_FINDINGS.md).
 | No GitHub Action / SARIF | CI integration requires a manual step | Open |
 | Wheel coverage varies by release | Linux/Windows users may need to build from source | Open (1.5.1 ships a macOS arm64 wheel + sdist; no Linux/Windows wheels) |
 | CI tests Python 3.11 only | 3.8–3.10 declared but untested in CI | Open |
-| Wheel job uses `pytest ... \|\| true` | Wheel tests cannot fail the build | Open |
+| CI runs `mypy ... \|\| true` | Type errors cannot fail the build | Open |
 | PyPI Trusted Publisher registration | Publish job may still require manual upload | Pending human step |
 
 ## Rejected / deferred
